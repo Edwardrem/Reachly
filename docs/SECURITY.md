@@ -35,7 +35,13 @@ The guard is pattern-based, so since 1.1.4 it reads a command line the way a she
   - full paths: `/bin/rm`;
   - `$IFS` used as a space;
   - wrappers: `sudo`, `env`, `nice`, `command`;
-  - a script handed to `sh -c`.
+  - a script handed to `sh -c`;
+  - since 1.1.5, a command run inside backticks, `$(…)`, `<(…)` or `>(…)`.
+- **Destructive patterns cover more forms since 1.1.5.**
+  - A `>` with no space before it, as in `echo x>/etc/passwd`.
+  - `DELETE FROM` with no `WHERE` anywhere in the command, and `TRUNCATE` without `TABLE`.
+  - A pipe into an interpreter with no script (`curl … | python3`), into `xargs sh`, or into `sudo -s`, `sudo -i`
+    or `su`.
 - **What can't be read always asks.** On an allowlist host, a command that hides what it runs is never
   auto-allowed:
   - command or process substitution (`$(…)`, backticks, `<(…)`);

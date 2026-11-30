@@ -29,6 +29,15 @@ public enum CommandGuard {
         }
     }
 
+    /// One SQL table name: plain, schema-qualified or quoted ("t", \"t\", `t`, [t]).
+    private static let sqlTable: String = {
+        let name = #"(?:\\?"[^"\s]+?\\?"|`[^`\s]+`|\[[^\]\s]+\]|[\w$]+)"#
+        return name + #"(?:\."# + name + ")*"
+    }()
+    /// What follows a table name when nothing limits the rows: the end of the statement, of the
+    /// line, or of the quoted argument the SQL sits in (`psql -c "DELETE FROM users" app`).
+    private static let sqlEnd = #"\s*(?:;|,|$|["'`)])"#
+
     private static let destructive: [Pattern] = [
         Pattern(#"(^|[\s;&|(])rm\s+(-\S*\s+)*-\S*[rRf]"#, "rm with -r or -f"),
         Pattern(#"(^|[\s;&|(])rm\s+(-\S*\s+)*(/|~|\*|/\*|\.\s*$)"#, "rm of / ~ or *"),
@@ -36,11 +45,17 @@ public enum CommandGuard {
         Pattern(#"(^|[\s;&|(])(mkfs(\.\w+)?|mke2fs|mkswap|wipefs|fdisk|sfdisk|sgdisk|parted|shred)(\s|$)"#, "disk formatting or wiping"),
         Pattern(#">\s*/dev/(sd|nvme|hd|vd|xvd|disk|mapper/)\S*"#, "writing to a raw disk device"),
         Pattern(#"\b(drop|truncate)\s+(table|database|schema|index|view|user|role|tablespace)\b"#, "SQL DROP / TRUNCATE", caseInsensitive: true),
-        Pattern(#"\bdelete\s+from\s+\S+\s*;?\s*$"#, "SQL DELETE without WHERE", caseInsensitive: true),
+        Pattern(#"(?m)\btruncate\s+(?:table\s+)?(?:only\s+)?"# + sqlTable + sqlEnd, "SQL DROP / TRUNCATE", caseInsensitive: true),
+        Pattern(#"(?m)\bdelete\s+from\s+(?:only\s+)?"# + sqlTable + sqlEnd, "SQL DELETE without WHERE", caseInsensitive: true),
         Pattern(#"(^|[\s;&|(])(shutdown|reboot|halt|poweroff)(\s|$)"#, "shutdown or reboot"),
         Pattern(#"(^|[\s;&|(])(init|telinit)\s+[06](\s|$)"#, "shutdown or reboot"),
         Pattern(#"(^|[\s;&|(])systemctl\s+(reboot|poweroff|halt|kexec|suspend|hibernate)(\s|$)"#, "shutdown or reboot"),
-        Pattern(#"\|\s*(sudo\s+(-\S+\s+)*)?(/bin/|/usr/bin/|/usr/local/bin/)?(ba|z|da|k|a|c|tc|fi)?sh(\s|$)"#, "pipes into a shell"),
+        Pattern(#"\|&?\s*(?:(?:sudo|doas)\s+(?:-\S+\s+)*)?(?:xargs\s+(?:(?:-[IdEaLnPs]\s+\S+|-\S+)\s+)*)?(?:\S*/)?"#
+                + #"(?:(?:ba|z|da|k|a|c|tc|fi|mk)?sh(\s|$)"#
+                + #"|(?:python[0-9.]*|perl[0-9.]*|ruby|node|nodejs|php[0-9.]*|lua[0-9.]*|bun|Rscript|tclsh)(?:[ \t]+-[\w-]*)*[ \t]*(?=$|[\r\n;&|)]))"#,
+                "pipes into a shell"),
+        Pattern(#"\|&?\s*(?:\S*/)?(?:(?:sudo|doas)\s+(?:(?:-[ugCDhprtTU]\s+\S+|-\S+)\s+)*?-[A-Za-z]*[is][A-Za-z]*|su(?:\s+-?[\w-]+)*)[ \t]*(?=$|[\r\n;&|)])"#,
+                "pipes into a root shell"),
         Pattern(#"(^|[\s;&|(])(ba|z|da|k|)sh\s+<\("#, "runs a process substitution in a shell"),
         Pattern(#"(^|[\s;&|(])(source|\.)\s+<\("#, "sources a process substitution"),
         Pattern(#"(^|[\s;&|(])eval\s"#, "eval"),
@@ -60,6 +75,7 @@ public enum CommandGuard {
         Pattern(#"(^|[\s;&|(])(apt|apt-get|yum|dnf|zypper|pacman)\s+(-\S+\s+)*(remove|purge|autoremove|-R\S*)(\s|$)"#, "removing packages"),
         Pattern(#"(^|[\s;&|(])truncate\s+(-\S+\s+)*-s\s*0(\s|$)"#, "truncating a file"),
         Pattern(#"(^|[;&|(]\s*|\s)>\s*(?!/dev/null)(?!&)[^\s|;&]+"#, "truncates a file with >"),
+        Pattern(#"[^\s<>|&=\\-]>(?![=&])\s*(?!/dev/null)[^\s|;&]+"#, "truncates a file with >"),
         Pattern(#"(^|[\s;&|(])mv\s+.*\s/dev/null(\s|$)"#, "moving to /dev/null"),
         Pattern(#"(^|[\s;&|(])(history\s+-c|unset\s+HISTFILE)(\s|$)"#, "clearing shell history"),
         Pattern(#"(^|[\s;&|(])find\s.*\s-delete(\s|$)"#, "find -delete"),
@@ -70,7 +86,7 @@ public enum CommandGuard {
     /// The destructive pattern a command matches, if any. `>` redirections to
     /// /dev/null and `2>&1` do not count. The line is scanned as written and again with its
     /// disguises taken off (see `canonical`), so `/bin/rm -rf`, `r\m -rf`, `'rm' -rf`,
-    /// `rm${IFS}-rf` and `sh -c 'rm -rf …'` are all seen as `rm -rf`.
+    /// `rm${IFS}-rf`, `sh -c 'rm -rf …'` and `` echo `rm -rf …` `` are all seen as `rm -rf`.
     public static func destructiveMatch(_ command: String) -> String? {
         let text = normalizedForScan(command)
         for candidate in [text, canonical(text)] {
@@ -466,7 +482,8 @@ public enum CommandGuard {
 
     /// The command line with its disguises taken off, for the destructive scan: `$IFS` read as a
     /// space; each command named without quotes, backslashes, directory or wrappers; and the script
-    /// given to a shell with -c read the same way. `sudo '/bin/r\m' -rf /` reads as `rm -rf /`.
+    /// given to a shell with -c, or run inside a command or process substitution (`` `…` ``, `$(…)`,
+    /// `<(…)`, `>(…)`), read the same way. `sudo '/bin/r\m' -rf /` reads as `rm -rf /`.
     static func canonical(_ command: String, depth: Int = 0) -> String {
         let text = command.replacingOccurrences(of: #"\$\{IFS[^}]*\}|\$IFS\b"#, with: " ", options: .regularExpression)
         var out = ""
@@ -481,8 +498,19 @@ public enum CommandGuard {
             }
             out += " " + piece.separator + " "
         }
+        if depth < 3 {
+            for match in substitution.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                for group in 1...2 {
+                    if let range = Range(match.range(at: group), in: text) { out += " ; " + canonical(String(text[range]), depth: depth + 1) }
+                }
+            }
+        }
         return out
     }
+
+    /// The body of a command substitution (`` `…` ``, `$(…)`) or process substitution (`<(…)`, `>(…)`)
+    /// with no parentheses inside; a nested one is read when its outer body is.
+    private static let substitution = try! NSRegularExpression(pattern: #"`([^`]*)`|[$<>]\(([^()]*)\)"#)
 
     /// Why Reachly can't tell from the text what a command runs, or nil when it can: a command or
     /// process substitution, a command name taken from a variable, a shell, `eval` or `source`, code
