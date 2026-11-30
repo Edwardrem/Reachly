@@ -24,6 +24,7 @@ _Nov 3, 2026 · Rufaro Mutepfa_
 | — | Reachly 1.1.1 | **Done** (Nov 26, 2026) — long chats no longer go blank (the transcript lays out every message and the streaming reply redraws at most ten times a second); the Caimex model picker lists only models tagged for tool calling and shows context, price, hosting country and training |
 | — | Reachly 1.1.2 | **Done** (Nov 26, 2026) — wrapper tags inside host text are escaped so a log line cannot pose as instructions, an adversarial prompt-injection test suite, docs/SECURITY.md, a README section on verifying tests, releases and updates, and steadier CI (sshd readiness, live-test diagnostics, an MCP test race) |
 | — | Reachly 1.1.4 | **Done** (Nov 26, 2026; tagged 1.1.3 first, but its test gate stopped that release) — the command guard checks each command in a line, sees through disguised destructive commands, never auto-allows what it can't read, and keeps read-only hosts to plain inspection; a guard-evasion suite of 97 attacks (1.1.2 let 84 through); releases run every test on the tagged commit and attach the report; CI writes its test count to the run summary |
+| — | Reachly 1.1.5 | **Done** (Nov 30, 2026) — the destructive check also reads commands inside backticks and `$(…)`, a `>` with no space before it, `DELETE FROM` without `WHERE` anywhere in the command, `TRUNCATE` without `TABLE`, and pipes into an interpreter with no script, `xargs sh`, `sudo -s` or `su` (`docs/releases/1.1.5.md`) |
 
 ## Export / import instead of sync
 
